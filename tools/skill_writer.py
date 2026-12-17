@@ -15,8 +15,71 @@ from pathlib import Path
 from datetime import datetime
 
 
+def _warn_bad_meta(slug: str, meta_path: str, reason: str):
+    """meta.json 无法使用时向 stderr 打印中文警告。"""
+    print(
+        f"警告：{slug} 的 meta.json 无法使用（{meta_path}）：{reason}，已跳过。",
+        file=sys.stderr,
+    )
+
+
+def _load_meta(meta_path: str, slug: str):
+    """读取 meta.json。解析失败、无法读取或内容不是对象时警告并返回 None。"""
+    try:
+        with open(meta_path, 'r', encoding='utf-8') as f:
+            meta = json.load(f)
+    except json.JSONDecodeError:
+        _warn_bad_meta(slug, meta_path, 'JSON 格式损坏')
+        return None
+    except UnicodeDecodeError:
+        _warn_bad_meta(slug, meta_path, '文件编码无法识别')
+        return None
+    except OSError:
+        _warn_bad_meta(slug, meta_path, '读取失败')
+        return None
+
+    if not isinstance(meta, dict):
+        _warn_bad_meta(slug, meta_path, '内容不是 JSON 对象')
+        return None
+    return meta
+
+
+def _as_str(value: object, default: str) -> str:
+    """None 沿用原有默认值，其它类型先转成字符串再展示或切片。"""
+    if value is None:
+        return default
+    return str(value)
+
+
+def _format_updated_at(value: object) -> str:
+    """安全格式化 updated_at：非字符串先转 str，再按原规则截取日期。"""
+    text = _as_str(value, '?')
+    if len(text) > 10:
+        return text[:10]
+    return text
+
+
+def _profile_dict(meta: dict) -> dict:
+    """profile 缺失或不是对象时按空档案处理，避免对非 dict 调用 .get。"""
+    profile = meta.get('profile', {})
+    if not isinstance(profile, dict):
+        return {}
+    return profile
+
+
+def _join_fields(profile: dict, keys, sep: str) -> str:
+    """拼接档案字段。空值跳过，非字符串先转成 str。"""
+    parts = []
+    for key in keys:
+        val = profile.get(key, '')
+        if not val:
+            continue
+        parts.append(str(val))
+    return sep.join(parts)
+
+
 def list_skills(base_dir: str):
-    """列出所有已生成的前任 Skill"""
+    """列出所有已生成的前任 Skill。损坏或非对象的 meta.json 会警告并跳过。"""
     if not os.path.isdir(base_dir):
         print("还没有创建任何前任 Skill。")
         return
@@ -25,14 +88,15 @@ def list_skills(base_dir: str):
     for slug in sorted(os.listdir(base_dir)):
         meta_path = os.path.join(base_dir, slug, 'meta.json')
         if os.path.exists(meta_path):
-            with open(meta_path, 'r', encoding='utf-8') as f:
-                meta = json.load(f)
+            meta = _load_meta(meta_path, slug)
+            if meta is None:
+                continue
             skills.append({
                 'slug': slug,
-                'name': meta.get('name', slug),
-                'version': meta.get('version', '?'),
-                'updated_at': meta.get('updated_at', '?'),
-                'profile': meta.get('profile', {}),
+                'name': _as_str(meta.get('name', slug), slug),
+                'version': _as_str(meta.get('version', '?'), '?'),
+                'updated_at': _format_updated_at(meta.get('updated_at', '?')),
+                'profile': _profile_dict(meta),
             })
     
     if not skills:
@@ -41,13 +105,11 @@ def list_skills(base_dir: str):
     
     print(f"共 {len(skills)} 个前任 Skill：\n")
     for s in skills:
-        profile = s['profile']
-        desc_parts = [profile.get('occupation', ''), profile.get('city', '')]
-        desc = ' · '.join([p for p in desc_parts if p])
+        desc = _join_fields(s['profile'], ('occupation', 'city'), ' · ')
         print(f"  /{s['slug']}  —  {s['name']}")
         if desc:
             print(f"    {desc}")
-        print(f"    版本 {s['version']} · 更新于 {s['updated_at'][:10] if len(s['updated_at']) > 10 else s['updated_at']}")
+        print(f"    版本 {s['version']} · 更新于 {s['updated_at']}")
         print()
 
 
@@ -77,8 +139,9 @@ def combine_skill(base_dir: str, slug: str):
         print(f"错误：meta.json 不存在 {meta_path}", file=sys.stderr)
         sys.exit(1)
     
-    with open(meta_path, 'r', encoding='utf-8') as f:
-        meta = json.load(f)
+    meta = _load_meta(meta_path, slug)
+    if meta is None:
+        sys.exit(1)
     
     memory_content = ''
     if os.path.exists(memory_path):
@@ -90,16 +153,10 @@ def combine_skill(base_dir: str, slug: str):
         with open(persona_path, 'r', encoding='utf-8') as f:
             persona_content = f.read()
     
-    name = meta.get('name', slug)
-    profile = meta.get('profile', {})
-    desc_parts = []
-    if profile.get('occupation'):
-        desc_parts.append(profile['occupation'])
-    if profile.get('mbti'):
-        desc_parts.append(profile['mbti'])
-    if profile.get('zodiac'):
-        desc_parts.append(profile['zodiac'])
-    description = f"{name}，{'，'.join(desc_parts)}" if desc_parts else name
+    name = _as_str(meta.get('name', slug), slug)
+    profile = _profile_dict(meta)
+    joined = _join_fields(profile, ('occupation', 'mbti', 'zodiac'), '，')
+    description = f"{name}，{joined}" if joined else name
     
     skill_md = f"""---
 name: ex-{slug}
