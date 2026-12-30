@@ -47,19 +47,28 @@ def rollback(base_dir: str, slug: str, version: str):
     """回滚到指定版本"""
     skill_dir = os.path.join(base_dir, slug)
     versions_dir = os.path.join(skill_dir, 'versions')
-    
-    # 查找匹配的版本
-    target_dir = None
-    for vname in os.listdir(versions_dir):
-        if vname.startswith(version) or vname == version:
-            target_dir = os.path.join(versions_dir, vname)
-            break
-    
-    if not target_dir or not os.path.isdir(target_dir):
+
+    if not os.path.isdir(versions_dir):
+        print(f"错误：找不到版本：{version}（尚未创建任何历史版本）", file=sys.stderr)
+        sys.exit(1)
+
+    # 只接受完全同名，或备份格式「{version}_{timestamp}」。
+    # 裸 startswith(version) 会让 v1 误中 v10_... / v11_...，
+    # 且 os.listdir 顺序不稳定，可能静默恢复错误版本。
+    prefix = f"{version}_"
+    matches = [
+        vname for vname in os.listdir(versions_dir)
+        if (vname == version or vname.startswith(prefix))
+        and os.path.isdir(os.path.join(versions_dir, vname))
+    ]
+
+    if not matches:
         print(f"错误：找不到版本 {version}", file=sys.stderr)
         list_versions(base_dir, slug)
         sys.exit(1)
-    
+
+    target_dir = os.path.join(versions_dir, sorted(matches, reverse=True)[0])
+
     # 先备份当前版本
     backup(base_dir, slug)
     
