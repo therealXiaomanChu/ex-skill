@@ -9,6 +9,7 @@ Usage:
 """
 
 import argparse
+import codecs
 import os
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ def _is_reliable_text(text: str) -> bool:
     return True
 
 
-def _decode_utf16_without_bom(data: bytes):
+def _decode_utf16_without_bom(data: bytes, *, partial=False):
     """字节明显是无 BOM 的 UTF-16 时返回解码结果，否则返回 None。
 
     严格 UTF-8 和 gb18030 都会“成功”吃掉一部分 UTF-16 字节（夹 NUL，
@@ -45,7 +46,7 @@ def _decode_utf16_without_bom(data: bytes):
 
     def _try(encoding: str):
         try:
-            text = data.decode(encoding)
+            text = codecs.getincrementaldecoder(encoding)().decode(data, final=not partial)
         except UnicodeDecodeError:
             return None
         if _is_reliable_text(text):
@@ -87,7 +88,7 @@ def _decode_utf16_without_bom(data: bytes):
     return None
 
 
-def read_text_auto(filepath: str) -> str:
+def read_text_auto(filepath: str, *, preview=False) -> str:
     """读取文本，避免中文在错误编码下被静默丢掉。
 
     顺序：UTF-8 BOM（utf-8-sig）-> UTF-16 BOM（utf-16）-> 严格 UTF-8
@@ -101,33 +102,40 @@ def read_text_auto(filepath: str) -> str:
     """
     path = os.fspath(filepath)
     with open(path, 'rb') as fh:
-        data = fh.read()
+        # 单码点至多 4 字节，留出 BOM。截在半个字符时，忽略不完整尾部。
+        limit = 5000 * 4 + 4
+        data = fh.read(limit + 1) if preview else fh.read()
+    partial = preview and len(data) > limit
+    if partial:
+        data = data[:limit]
+
+    def decode(encoding):
+        return codecs.getincrementaldecoder(encoding)().decode(data, final=not partial)
 
     if data.startswith(b'\xef\xbb\xbf'):
         try:
-            return data.decode('utf-8-sig')
+            return decode('utf-8-sig')
         except UnicodeDecodeError:
             pass
 
     if data.startswith((b'\xff\xfe', b'\xfe\xff')):
         try:
-            return data.decode('utf-16')
+            return decode('utf-16')
         except UnicodeDecodeError:
             pass
 
-    utf16_text = _decode_utf16_without_bom(data)
-
     utf8_text = None
     try:
-        utf8_text = data.decode('utf-8')
+        utf8_text = decode('utf-8')
     except UnicodeDecodeError:
         pass
     if utf8_text is not None and _is_reliable_text(utf8_text):
         return utf8_text
 
+    utf16_text = _decode_utf16_without_bom(data, partial=partial)
     gb_text = None
     try:
-        gb_text = data.decode('gb18030')
+        gb_text = decode('gb18030')
     except UnicodeDecodeError:
         pass
     if gb_text is not None and _is_reliable_text(gb_text) and utf16_text is None:
@@ -148,7 +156,7 @@ def read_text_auto(filepath: str) -> str:
     return data.decode('utf-8', errors='replace')
 
 
-def scan_directory(dir_path: str) -> dict:
+def scan_directory(dir_path: str, *, output=None) -> dict:
     """扫描目录，按类型分类文件"""
     files = {'images': [], 'texts': [], 'other': []}
     
@@ -164,6 +172,10 @@ def scan_directory(dir_path: str) -> dict:
         filenames.sort()
         for fname in filenames:
             fpath = os.path.join(root, fname)
+            if os.path.islink(fpath) or not os.path.isfile(fpath):
+                continue
+            if output is not None and os.path.abspath(fpath) == os.path.abspath(output):
+                continue
             ext = Path(fname).suffix.lower()
             if ext in image_exts:
                 files['images'].append(fpath)
@@ -186,7 +198,16 @@ def main():
         print(f"错误：目录不存在 {args.dir}", file=sys.stderr)
         sys.exit(1)
     
-    files = scan_directory(args.dir)
+    if os.path.islink(args.output):
+        parser.error('输出路径不能是符号链接。')
+    if os.path.exists(args.output):
+        if not os.path.isfile(args.output) or os.stat(args.output).st_nlink != 1:
+            parser.error('请指定独立的报告文件。')
+        with open(args.output, 'rb') as previous:
+            header = previous.readline(128).rstrip(b'\r\n')
+            if os.path.getsize(args.output) and header != '# 社交媒体内容扫描结果'.encode('utf-8'):
+                parser.error('已有文件不是本工具的报告，请更换输出路径。')
+    files = scan_directory(args.dir, output=args.output)
     
     os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
     with open(args.output, 'w', encoding='utf-8') as f:
@@ -210,7 +231,7 @@ def main():
                 f.write(f"\n### {os.path.basename(txt)}\n")
                 try:
                     # 5000 是解码后的字符上限，不在多字节字符中间截断。
-                    content = read_text_auto(txt)[:5000]
+                    content = read_text_auto(txt, preview=True)[:5000]
                     f.write(f"```\n{content}\n```\n")
                 except Exception as e:
                     print(f"警告：无法读取 {txt}：{e}", file=sys.stderr)

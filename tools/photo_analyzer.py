@@ -79,6 +79,8 @@ def _convert_to_degrees(value):
     degrees = _component_to_float(parts[0])
     minutes = _component_to_float(parts[1])
     seconds = _component_to_float(parts[2])
+    if degrees < 0 or not 0 <= minutes < 60 or not 0 <= seconds < 60:
+        raise ValueError('invalid degrees, minutes or seconds')
     return degrees + minutes / 60.0 + seconds / 3600.0
 
 
@@ -123,6 +125,8 @@ def _attach_gps(result: dict, gps_info, gpstags) -> None:
             return
         lat = _convert_to_degrees(gps_data['GPSLatitude'])
         lon = _convert_to_degrees(gps_data['GPSLongitude'])
+        if lat > 90 or lon > 180:
+            return
         if _gps_ref_letter(gps_data.get('GPSLatitudeRef')) == 'S':
             lat = -lat
         if _gps_ref_letter(gps_data.get('GPSLongitudeRef')) == 'W':
@@ -202,6 +206,15 @@ def main():
         print(f"错误：目录不存在 {args.dir}", file=sys.stderr)
         sys.exit(1)
 
+    if os.path.islink(args.output):
+        parser.error('输出路径不能是符号链接。')
+    if os.path.exists(args.output):
+        if not os.path.isfile(args.output) or os.stat(args.output).st_nlink != 1:
+            parser.error('请指定独立的报告文件。')
+        with open(args.output, 'rb') as previous:
+            header = previous.readline(128).rstrip(b'\r\n')
+            if os.path.getsize(args.output) and header != '# 照片时间线分析'.encode('utf-8'):
+                parser.error('已有文件不是本工具的报告，请更换输出路径。')
     has_pil = _load_pillow() is not None
     image_exts = {'.jpg', '.jpeg', '.png', '.heic', '.heif'}
     photos = []
@@ -211,7 +224,8 @@ def main():
         for fname in sorted(files):
             if Path(fname).suffix.lower() in image_exts:
                 fpath = os.path.join(root, fname)
-                photos.append(get_exif_data(fpath))
+                if not os.path.islink(fpath) and os.path.isfile(fpath):
+                    photos.append(get_exif_data(fpath))
 
     photos.sort(key=lambda p: (p.get('path') or '', p.get('file') or ''))
 
