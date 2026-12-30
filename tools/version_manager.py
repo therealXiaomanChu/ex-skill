@@ -7,6 +7,7 @@ Usage:
 
 import argparse
 import os
+import re
 import sys
 import shutil
 import json
@@ -28,11 +29,22 @@ def backup(base_dir: str, slug: str):
     
     current_version = meta.get('version', 'v0')
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_name = f"{current_version}_{timestamp}"
-    backup_dir = os.path.join(versions_dir, backup_name)
-    
-    os.makedirs(backup_dir, exist_ok=True)
-    
+    # 同一秒内的多次备份必须各用独立目录，避免回滚前覆盖目标快照。
+    os.makedirs(versions_dir, exist_ok=True)
+    stem = f"{current_version}_{timestamp}"
+    if os.path.basename(stem) != stem:
+        print("错误：版本号不能包含路径", file=sys.stderr)
+        sys.exit(1)
+    index = 0
+    while True:
+        backup_name = stem if index == 0 else f"{stem}_{index:06d}"
+        backup_dir = os.path.join(versions_dir, backup_name)
+        try:
+            os.mkdir(backup_dir)
+            break
+        except FileExistsError:
+            index += 1
+
     # 备份核心文件
     for fname in ['memory.md', 'persona.md', 'SKILL.md', 'meta.json']:
         src = os.path.join(skill_dir, fname)
@@ -52,14 +64,12 @@ def rollback(base_dir: str, slug: str, version: str):
         print(f"错误：找不到版本：{version}（尚未创建任何历史版本）", file=sys.stderr)
         sys.exit(1)
 
-    # 只接受完全同名，或备份格式「{version}_{timestamp}」。
-    # 裸 startswith(version) 会让 v1 误中 v10_... / v11_...，
-    # 且 os.listdir 顺序不稳定，可能静默恢复错误版本。
-    prefix = f"{version}_"
+    # 只匹配完整目录名或指定版本的时间戳快照，避免 v1 误选 v10 或 v1_beta。
+    snapshot = re.compile(re.escape(version) + r"_[0-9]{8}_[0-9]{6}(?:_[0-9]{6})?")
     matches = [
-        vname for vname in os.listdir(versions_dir)
-        if (vname == version or vname.startswith(prefix))
-        and os.path.isdir(os.path.join(versions_dir, vname))
+        name for name in os.listdir(versions_dir)
+        if (name == version or snapshot.fullmatch(name))
+        and os.path.isdir(os.path.join(versions_dir, name))
     ]
 
     if not matches:
@@ -67,7 +77,7 @@ def rollback(base_dir: str, slug: str, version: str):
         list_versions(base_dir, slug)
         sys.exit(1)
 
-    target_dir = os.path.join(versions_dir, sorted(matches, reverse=True)[0])
+    target_dir = os.path.join(versions_dir, max(matches))
 
     # 先备份当前版本
     backup(base_dir, slug)
