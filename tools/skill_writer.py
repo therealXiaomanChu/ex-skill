@@ -8,6 +8,8 @@ Usage:
 """
 
 import argparse
+import re
+import tempfile
 import os
 import sys
 import json
@@ -127,6 +129,16 @@ def init_skill(base_dir: str, slug: str):
     print(f"已初始化目录：{skill_dir}")
 
 
+def _yaml_text(value: str) -> str:
+    """常用名称保留原样。带 YAML 语法或可能被解析为非字符串时加引号。"""
+    if (re.fullmatch(r'[\w，-]+', value) and not value.startswith('-')
+            and (value[0].isalpha() or '，' in value)
+            and value.lower() not in {'y', 'n', 'yes', 'no', 'on', 'off', 'true', 'false', 'null'}):
+        return value
+    return json.dumps(value, ensure_ascii=False).replace('\u0085', '\\u0085').replace(
+        '\u2028', '\\u2028').replace('\u2029', '\\u2029')
+
+
 def combine_skill(base_dir: str, slug: str):
     """合并 memory.md + persona.md 生成完整 SKILL.md"""
     skill_dir = os.path.join(base_dir, slug)
@@ -159,8 +171,8 @@ def combine_skill(base_dir: str, slug: str):
     description = f"{name}，{joined}" if joined else name
     
     skill_md = f"""---
-name: ex-{slug}
-description: {description}
+name: {_yaml_text('ex-' + slug)}
+description: {_yaml_text(description)}
 user-invocable: true
 ---
 
@@ -195,8 +207,24 @@ user-invocable: true
    - 如果被问到"你爱不爱我"这类问题，用ta会用的方式回答，而不是用户想听的答案
 """
     
-    with open(skill_path, 'w', encoding='utf-8') as f:
-        f.write(skill_md)
+    # 先完整写入同目录临时文件。编码、写入或替换失败时保留上一版。
+    temporary = None
+    try:
+        content = skill_md.encode('utf-8')
+        with tempfile.NamedTemporaryFile(dir=skill_dir, prefix='.skill-', delete=False) as f:
+            temporary = f.name
+            f.write(content)
+        os.replace(temporary, skill_path)
+        temporary = None
+    except (OSError, UnicodeError) as exc:
+        print(f"错误：无法生成 SKILL.md（{exc}）", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
     
     print(f"已生成 {skill_path}")
 
