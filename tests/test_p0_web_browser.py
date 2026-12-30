@@ -442,6 +442,68 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertEqual(self.sent, [])
         self.complete.assert_not_called()
 
+    def test_desktop_rail_switches_contacts_and_restores_search_without_sending(self):
+        from playwright.sync_api import expect
+
+        page = self.open_page(1100, 800)
+        toggle = page.locator("#sidebar-toggle")
+        search = page.locator("#search")
+        editor = page.locator("#message")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        page.locator(DEMO).click()
+        editor.fill("未发送的草稿")
+        search.fill("小蓝")
+        with page.expect_response(self.origin + "/api/sidebar") as saved:
+            toggle.click()
+        self.assertTrue(saved.value.ok)
+        expect(toggle).to_have_accessible_name("展开会话列表")
+        expect(search).to_be_hidden()
+        expect(page.locator("#contacts .address")).to_have_count(0)
+        self.assertLess(page.locator("#sidebar").bounding_box()["width"], 90)
+        expect(page.locator("#new")).to_be_visible()
+        expect(page.locator("#settings")).to_have_accessible_name("模型设置")
+        expect(page.locator(OTHER)).to_have_accessible_name("小绿")
+        page.locator(OTHER + " .avatar").click()
+        expect(page.locator("#name")).to_have_text("小绿")
+        expect(page.locator("#dialog")).to_be_hidden()
+        expect(editor).to_have_value("")
+        page.locator(DEMO).click()
+        expect(editor).to_have_value("未发送的草稿")
+        page.reload()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        page.set_viewport_size({"width": 390, "height": 810})
+        expect(toggle).to_be_hidden()
+        expect(search).to_be_visible()
+        page.locator(DEMO).click()
+        page.locator("#back").click()
+        expect(search).to_be_visible()
+        page.set_viewport_size({"width": 1100, "height": 800})
+        page.locator("#rail-search").click()
+        expect(search).to_be_focused()
+        expect(page.locator("#contacts .edit-avatar")).to_have_count(2)
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        self.assertEqual(self.sent, [])
+        self.complete.assert_not_called()
+
+    def test_sidebar_preserves_the_reading_position_and_bottom(self):
+        page = self.open_page(850, 620)
+        self.configure(page)
+        page.locator(DEMO).click()
+        for i in range(6):
+            self.send_turn(page, str(i) + " 合成消息用于测试折叠后的文字换行。" * 6, first=i == 0)
+        messages = page.locator("#messages")
+        toggle = page.locator("#sidebar-toggle")
+        toggle.click()
+        gap = "(box) => box.scrollHeight - box.scrollTop - box.clientHeight"
+        self.assertLessEqual(abs(messages.evaluate(gap)), 1)
+        anchor = messages.locator(".line").nth(4)
+        anchor.evaluate("(row) => row.scrollIntoView({block:'start'})")
+        before = anchor.bounding_box()["y"]
+        for _ in range(2):
+            toggle.click()
+            self.assertAlmostEqual(anchor.bounding_box()["y"], before, delta=2)
+        self.assertEqual(self.complete.call_count, 6)
+
     def test_local_remark_search_cancel_reload_and_reset(self):
         from playwright.sync_api import expect
 

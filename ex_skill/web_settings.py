@@ -1,4 +1,4 @@
-"""One public model selection per local project. Secrets never enter the JSON file."""
+"""Project-local model and layout settings. Secrets never enter the JSON files."""
 
 from contextlib import contextmanager
 import hashlib
@@ -114,24 +114,30 @@ def _private(info):
         raise ExSkillError(_INVALID)
 
 
+def _settings_folder(store, *, write=False):
+    root = store.base_dir
+    if write:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not _directory(root):
+        return None
+    folder = root / ".ex-skill-settings"
+    if write:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    if not _directory(folder):
+        return None
+    _private(folder.lstat())
+    return folder
+
+
 @contextmanager
 def _settings(store, *, write=False):
     """Serialize local writers across web threads and independent app launches."""
     with _LOCK:
         try:
-            root = store.base_dir
-            if write:
-                root.mkdir(mode=0o700, parents=True, exist_ok=True)
-            folder = root / ".ex-skill-settings"
-            if not _directory(root):
+            folder = _settings_folder(store, write=write)
+            if folder is None:
                 yield None, None
                 return
-            if write:
-                folder.mkdir(mode=0o700, exist_ok=True)
-            if not _directory(folder):
-                yield None, None
-                return
-            _private(folder.lstat())
             path = folder / "model.json"
             lock = folder / ".updating"
             if write:
@@ -151,7 +157,7 @@ def _settings(store, *, write=False):
             raise ExSkillError(_INVALID) from None
 
 
-def _read(path):
+def _read_bytes(path):
     info = _file_info(path)
     if info is None:
         return None
@@ -164,9 +170,18 @@ def _read(path):
         if not os.path.samestat(info, opened) or opened.st_nlink != 1:
             raise ExSkillError(_INVALID)
         data = stream.read(info.st_size + 1)
+    if len(data) != info.st_size:
+        raise ExSkillError(_INVALID)
+    return data
+
+
+def _read(path):
+    data = _read_bytes(path)
+    if data is None:
+        return None
     try:
         public = json.loads(data.decode("utf-8"))
-        if not isinstance(public, dict) or set(public) != _PUBLIC_FIELDS or len(data) != info.st_size:
+        if not isinstance(public, dict) or set(public) != _PUBLIC_FIELDS:
             raise ValueError
         fields, _ = _selection(public, for_display=True)
         if fields != {k: public[k] for k in fields}:
@@ -193,6 +208,29 @@ def _publish(path, public):
     finally:
         if temporary:
             os.unlink(temporary)
+
+
+def sidebar_collapsed(store):
+    # The launcher changes ports. Keep the flag with this project, outside
+    # model.json so it never affects the keyring binding or access to contacts.
+    try:
+        folder = _settings_folder(store)
+        return folder is not None and _read_bytes(folder / "sidebar.json") == b"true"
+    except (OSError, ExSkillError):
+        return False
+
+
+def save_sidebar(store, collapsed):
+    if type(collapsed) is not bool:
+        raise ExSkillError("请明确选择是否折叠会话列表。")
+    try:
+        folder = _settings_folder(store, write=True)
+        if folder is None:
+            raise ExSkillError(_INVALID)
+        _publish(folder / "sidebar.json", collapsed)
+    except (OSError, ExSkillError):
+        raise ExSkillError("无法保存会话列表布局，请检查本机设置目录的权限。") from None
+    return collapsed
 
 
 def _change(store, fields, key="", remember=False, reuse=False):

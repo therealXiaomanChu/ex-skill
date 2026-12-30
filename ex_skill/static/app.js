@@ -11,6 +11,7 @@ let presets={}, savedConfig=null;
 const sessions = new Map();
 let profiles = [], root = "", current = null, config = null, timer, locked = false;
 const thumb = matchMedia("(max-width:740px)");
+let sidebarCollapsed = false, sidebarWrite = Promise.resolve();
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -41,7 +42,7 @@ async function api(action, payload={}) {
   try {
     response = await fetch("/api/" + action, {
       method:"POST", headers:{"Content-Type":"application/json", "X-Ex-Skill":token},
-      body:JSON.stringify(payload), cache:"no-store", redirect:"error"
+      body:JSON.stringify(payload), cache:"no-store", redirect:"error", keepalive:action==="sidebar"
     });
     result = await response.json();
   } catch {
@@ -535,6 +536,44 @@ function bindChatOptions(wrap,chat){
   wrap.onpointerup=wrap.onpointercancel=wrap.onpointerleave=cancel;
 }
 
+// A narrow window uses the existing list/back navigation without changing the desktop preference.
+function compactSidebar() {
+  return sidebarCollapsed && !thumb.matches;
+}
+function layoutSidebar() {
+  const compact=compactSidebar(), toggle=$("sidebar-toggle");
+  document.documentElement.classList.toggle("sidebar-compact",compact);
+  toggle.hidden=false;
+  toggle.title=compact?"展开会话列表":"收起会话列表";
+  toggle.setAttribute("aria-label",toggle.title);
+  toggle.setAttribute("aria-expanded",String(!compact));
+  if(compact){
+    $("search").value="";
+    $("settings").setAttribute("aria-label","模型设置");
+  }else $("settings").removeAttribute("aria-label");
+}
+function resizeSidebar() {
+  // Preserve the visible message across line wraps, or stay pinned to the latest reply.
+  const area=$("messages"), top=area.getBoundingClientRect().top;
+  const bottom=area.scrollHeight-area.scrollTop-area.clientHeight<3;
+  const anchor=!bottom && Array.from(area.children).find(node=>node.getBoundingClientRect().bottom>top);
+  const offset=anchor && anchor.getBoundingClientRect().top-top;
+  layoutSidebar();
+  contacts();
+  $("contacts").querySelector(".selected")?.scrollIntoView({block:"nearest"});
+  if(bottom) area.scrollTop=area.scrollHeight;
+  else if(anchor) area.scrollTop+=anchor.getBoundingClientRect().top-area.getBoundingClientRect().top-offset;
+}
+function setSidebar(collapsed) {
+  if(thumb.matches) return;
+  sidebarCollapsed=collapsed;
+  resizeSidebar();
+  // Serialize rapid toggles. The app may reopen on a different local port.
+  sidebarWrite=sidebarWrite.then(()=>api("sidebar",{collapsed,confirmed:true})).catch(()=>{
+    if(sidebarCollapsed===collapsed) inform("本次已切换，未能保存侧栏偏好。");
+  });
+}
+
 function contacts() {
   const term = $("search").value.trim().toLowerCase();
   $("contacts").replaceChildren();
@@ -543,18 +582,28 @@ function contacts() {
   for (const profile of shown) {
     const chat = session(profile);
     const wrap=el("div","contact-row");
-    const photo=button("",()=>{if(!$("dialog").open)editAvatar(profile);},"edit-avatar");
-    photo.title="更换头像";
-    photo.setAttribute("aria-label","更换"+displayName(profile)+"的头像");
-    photo.append(avatar(profile));
     const row = button("", () => {
       if($("dialog").open||chat.savingVisibility)return;
       if(profile.hidden)return changeVisibility(chat,false);
+      if(compactSidebar() && current===chat) return $("message").focus({preventScroll:true});
       choose(profile);
     }, "select-contact");
     row.dataset.slug=profile.slug;
     row.setAttribute("aria-current", String(current === chat));
     if(current===chat) wrap.classList.add("selected");
+    bindChatOptions(wrap,chat);
+    $("contacts").append(wrap);
+    if(compactSidebar()){
+      row.title=displayName(profile);
+      row.setAttribute("aria-label",row.title);
+      row.append(avatar(profile));
+      wrap.append(row);
+      continue;
+    }
+    const photo=button("",()=>{if(!$("dialog").open)editAvatar(profile);},"edit-avatar");
+    photo.title="更换头像";
+    photo.setAttribute("aria-label","更换"+displayName(profile)+"的头像");
+    photo.append(avatar(profile));
     const box=el("div","address"), title=el("span");
     title.append(el("b","",displayName(profile)));
     const t=thread(chat);
@@ -566,8 +615,6 @@ function contacts() {
     more.setAttribute("aria-label",displayName(profile)+"的会话选项");
     more.innerHTML='<svg aria-hidden="true"><use href="#i-more"/></svg>';
     wrap.append(photo,row,more);
-    bindChatOptions(wrap,chat);
-    $("contacts").append(wrap);
   }
   if (!shown.length) {
     const empty=p(term?"没有找到联系人。":profiles.length?"暂无会话。搜索原名或备注可恢复。":"点右上角的「＋」添加联系人，再填写资料。手动创建无需密钥，聊天前可在下方配置模型。");
@@ -577,6 +624,10 @@ function contacts() {
 }
 async function load(preferred) {
   const response = await api("list");
+  if(!preferred){
+    sidebarCollapsed=response.sidebar_collapsed===true;
+    layoutSidebar();
+  }
   profiles=response.profiles.sort((a,b)=>(b.recent?.at||0)-(a.recent?.at||0)||
     (b.added||"").localeCompare(a.added||""));
   for (const profile of profiles) session(profile).profile=profile;
@@ -949,6 +1000,12 @@ $("delete-chat").onclick=()=>confirmDelete(current);
 $("portrait").onclick=$("change-avatar").onclick=()=>editAvatar(current.profile);
 $("reset").onclick=reset;
 $("back").onclick=()=>$("app").classList.remove("chatting");
+$("sidebar-toggle").onclick=()=>setSidebar(!sidebarCollapsed);
+$("rail-search").onclick=()=>{
+  setSidebar(false);
+  $("search").focus();
+};
+thumb.addEventListener("change",resizeSidebar);
 $("mode").onclick=pickMode;
 $("smile").onclick=()=>$("emojis").hidden=!$("emojis").hidden;
 for(const emoji of ["🙂","🥹","😅","😂","🥰","🙃","😶","😴","😳","🥲","😌","🤔","🙌","👋","👍","🫶","🤍","🌿","🌙","✨","☕","🍉","🐈","🐾"]){

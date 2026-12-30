@@ -23,7 +23,8 @@ from .web_contacts import attach_remarks, attach_visibility, save_remark, save_v
 from .web_history import attach_recent, clear_history, history, reply_and_save
 from .web_materials import pdf_text, photo_time
 from .web_people import add_contact, chat_profile, pending_contact
-from .web_settings import forget_settings, get_provider, get_settings, save_settings
+from .web_settings import (forget_settings, get_provider, get_settings, save_settings,
+                           save_sidebar, sidebar_collapsed)
 
 
 def _field(data, key, *, optional=False):
@@ -112,10 +113,14 @@ def _execute(store, action, data):
         attach_remarks(store, profiles)
         attach_visibility(store, profiles)
         attach_recent(store, profiles)
-        result = {"profiles": profiles, "base_dir": str(store.base_dir)}
+        result = {"profiles": profiles, "base_dir": str(store.base_dir),
+                  "sidebar_collapsed": sidebar_collapsed(store)}
         if warnings:
             result["warning"] = warnings[0]
         return result
+    if action == "sidebar":
+        _approve(data)
+        return {"collapsed": save_sidebar(store, data.get("collapsed"))}
     if action == "import":
         return _import(data)
     if action == "add-contact":

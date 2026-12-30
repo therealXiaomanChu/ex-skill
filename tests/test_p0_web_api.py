@@ -74,6 +74,55 @@ class WebApiTests(unittest.TestCase):
         return {"slug": "lake", "mode": mode, "revision": self.preview(mode)["revision"],
                 "config": CONFIG, "history": [], "message": "最近好吗", "confirmed": True}
 
+    def test_sidebar_requires_confirmed_boolean_and_defaults_to_expanded(self):
+        self.assertIs(self.post("list", {})["sidebar_collapsed"], False)
+        self.rejected("sidebar", {"collapsed": True})
+        self.rejected("sidebar", {"confirmed": 1, "collapsed": True})
+        for invalid in (None, 0, 1, "true", [], {}):
+            self.rejected("sidebar", {"confirmed": True, "collapsed": invalid})
+        self.assertFalse(self.base.exists())
+
+    def test_sidebar_survives_restart_and_is_independent_of_model_and_profiles(self):
+        self.post("save", SAVE)
+        self.post("save-settings", {"confirmed": True, "config": CONFIG})
+        model = self.base / ".ex-skill-settings" / "model.json"
+        original = model.read_bytes()
+        profiles = self.post("list", {})["profiles"]
+        with patch("ex_skill.web_settings._vault") as vault:
+            for collapsed in (True, False):
+                result = self.post("sidebar", {"confirmed": True, "collapsed": collapsed})
+                self.assertEqual(result, {"collapsed": collapsed})
+                self.app = FastAPI()
+                self.app.include_router(router_for(self.base))
+                restored = self.post("list", {})
+                self.assertIs(restored["sidebar_collapsed"], collapsed)
+                self.assertEqual(restored["profiles"], profiles)
+                self.assertEqual(model.read_bytes(), original)
+            vault.assert_not_called()
+        self.complete.assert_not_called()
+
+    def test_invalid_sidebar_preference_cannot_hide_contacts_or_follow_links(self):
+        self.post("save", SAVE)
+        payload = {"confirmed": True, "collapsed": True}
+        self.post("sidebar", payload)
+        path = self.base / ".ex-skill-settings" / "sidebar.json"
+        path.write_bytes(b"corrupt")
+        result = self.post("list", {})
+        self.assertIs(result["sidebar_collapsed"], False)
+        self.assertEqual(result["profiles"][0]["slug"], "lake")
+        self.post("sidebar", payload)
+        self.assertIs(self.post("list", {})["sidebar_collapsed"], True)
+        outside = self.base.parent / "outside.json"
+        path.rename(outside)
+        try:
+            path.symlink_to(outside)
+        except OSError:
+            self.skipTest("Symlinks unavailable")
+        self.assertIs(self.post("list", {})["sidebar_collapsed"], False)
+        self.rejected("sidebar", {"confirmed": True, "collapsed": False})
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(outside.read_bytes(), b"true")
+
     def test_upload_selects_exact_sender_and_rejects_inferred_identity(self):
         csv = "NickName,IsSender,StrContent\n小蓝鲸,0,其他人的消息\n小蓝,1,我的消息\n小蓝,0,晚安\n"
         self.assertEqual(self.post("import", upload(csv)), {"material": "晚安"})
