@@ -39,7 +39,11 @@ git clone https://github.com/therealXiaomanChu/ex-skill ~/.claude/skills/create-
 ### 依赖（可选）
 
 ```bash
-pip3 install -r requirements.txt
+# 项目安装
+python3 -m pip install -r .claude/skills/create-ex/requirements.txt
+
+# 或者，若已全局安装
+python3 -m pip install -r "$HOME/.claude/skills/create-ex/requirements.txt"
 ```
 
 ---
@@ -232,5 +236,9 @@ create-ex/
 导完以后你或许会发现，ta也没那么好。ta也没那么差。ta就是那样一个人。会在吵完架两小时后问你吃了吗。会在纪念日那天忘了发消息然后第二天假装什么都没发生。
 是的，
 此刻，阳光在江面碎成一万个夏天，闪烁，又汇聚成一个冬天。这一切在你午睡时发生，你从未察觉。
+
+**Cici** · 项目发起　 **Claude** · Skill 运行　 **Codex** · v1.1.0 修复与回归测试
+
+[版本记录与社区贡献](CHANGELOG.md)
 
 MIT License © [therealXiaomanChu](https://github.com/therealXiaomanChu)

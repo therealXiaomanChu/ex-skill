@@ -37,7 +37,11 @@ git clone https://github.com/therealXiaomanChu/ex-skill ~/.claude/skills/create-
 ### Dependencies (optional)
 
 ```bash
-pip3 install -r requirements.txt
+# Project installation
+python3 -m pip install -r .claude/skills/create-ex/requirements.txt
+
+# Or, for a global installation
+python3 -m pip install -r "$HOME/.claude/skills/create-ex/requirements.txt"
 ```
 
 ---
@@ -158,5 +162,9 @@ The architecture of this project is directly inspired by **[colleague-skill (同
 This project follows the [AgentSkills](https://agentskills.io) open standard, compatible with Claude Code and OpenClaw.
 
 ---
+
+**Cici** · project creator　 **Claude** · skill runtime　 **Codex** · v1.1.0 fixes and regression tests
+
+[Release notes and community credits](CHANGELOG.md)
 
 MIT License © [therealXiaomanChu](https://github.com/therealXiaomanChu)
