@@ -368,23 +368,15 @@ def _row_timestamp(row: dict) -> str:
     return ''
 
 
-def _partner_mode(rows: list) -> tuple:
+def _partner_mode(rows: list) -> bool:
     """IsSender 存在且姓名列全表同一个值时，把这个名字当成对方而不是每一行的发送者。
 
     WeChatMsg 的 NickName / Sender 会随 IsSender 变化（自己一条、对方一条）。
     有的导出则每一行都写着同一个联系人昵称，真正区分发送者的是 IsSender。
     """
-    explicit = []
-    for row in rows:
-        name = _human_name(row.get('sender_explicit'))
-        if name:
-            explicit.append(name)
-    if len(set(explicit)) > 1:
-        return False, ''
-
     has_flag = any(_clean(row.get('is_sender')) != '' for row in rows if 'is_sender' in row)
     if not has_flag:
-        return False, ''
+        return False
 
     for key in ('nickname', 'remark', 'sender', 'sender_explicit'):
         names = []
@@ -393,75 +385,48 @@ def _partner_mode(rows: list) -> tuple:
             if name:
                 names.append(name)
         if len(set(names)) > 1:
-            return False, ''
+            return False
 
-    partner = ''
-    for key in ('nickname', 'remark', 'sender', 'sender_explicit'):
-        for row in rows:
-            name = _human_name(row.get(key))
-            if name:
-                partner = name
-                break
-        if partner:
-            break
-    return True, partner
+    return True
 
 
-def _received_identity(talker, partner_name, target_name, contact_map, unique_partner, allow_target_fallback):
-    if talker and contact_map.get(talker):
-        return contact_map[talker]
-    if partner_name:
-        return partner_name
-    if unique_partner:
-        return unique_partner
-    if talker and not _looks_like_wxid(talker):
-        return talker
-    if allow_target_fallback and target_name:
-        return target_name
-    return talker or '对方'
-
-
-def _resolve_sender(row, partner_mode, partner_name, target_name, contact_map, unique_partner, allow_target_fallback):
-    explicit = _human_name(row.get('sender_explicit'))
-    nickname = _human_name(row.get('nickname'))
-    remark = _human_name(row.get('remark'))
-    sender = _human_name(row.get('sender'))
+def _resolve_sender(row, partner_mode, target_name, contact_map, flag_only):
     talker = _clean(row.get('talker'))
-    has_flag = 'is_sender' in row and _clean(row.get('is_sender')) != ''
+    has_flag = bool(_clean(row.get('is_sender')))
+    names = ('sender_explicit', 'nickname', 'remark', 'sender')
+    sender = next((name for key in names if (name := _human_name(row.get(key)))), '')
 
-    if partner_mode and has_flag:
-        if _is_self(row.get('is_sender')):
+    if has_flag and _is_self(row.get('is_sender')):
+        # 多人导出中昵称列也可能表示联系人，不能把自己的消息算给目标联系人。
+        if partner_mode or not sender or sender == target_name:
             return '我'
-        return _received_identity(
-            talker, partner_name, target_name, contact_map, unique_partner, allow_target_fallback
-        )
+        return sender
 
-    for candidate in (explicit, nickname, remark, sender):
-        if candidate:
-            return candidate
+    if talker.lower().endswith('@chatroom'):
+        # 群聊标识无法确定具体的发言人。
+        return _human_name(row.get('sender_explicit'))
+    if not partner_mode and sender:
+        return sender
+    if talker:
+        return contact_map.get(talker) or sender or talker
+    if sender:
+        return sender
+    if _looks_like_wxid(row.get('sender')):
+        return _clean(row.get('sender'))
 
-    if has_flag:
-        if _is_self(row.get('is_sender')):
-            return '我'
-        return _received_identity(
-            talker, partner_name, target_name, contact_map, unique_partner, allow_target_fallback
-        )
-
-    if talker and contact_map.get(talker):
-        return contact_map[talker]
-    if talker and not _looks_like_wxid(talker):
-        return talker
-    if unique_partner:
-        return unique_partner
-    return target_name or talker or ''
+    # 仅明确区分收发、且整份导出没有会话标识时，才按单聊处理。
+    if flag_only and _clean(row.get('is_sender')).lower() in {'0', 'false', 'no', 'n', '否'}:
+        return target_name
+    return ''
 
 
-def _messages_from_rows(rows, target_name, contact_map=None, unique_partner='', allow_target_fallback=False):
+def _messages_from_rows(rows, target_name, contact_map=None):
     contact_map = contact_map or {}
-    partner_mode, partner_name = _partner_mode(rows)
-    if not unique_partner and partner_mode and partner_name:
-        unique_partner = partner_name
-
+    partner_mode = _partner_mode(rows)
+    flag_only = not any(
+        _clean(row.get(key)) for row in rows
+        for key in ('talker', 'sender_explicit', 'nickname', 'remark', 'sender')
+    )
     messages = []
     for row in rows:
         raw_content = row.get('content')
@@ -473,11 +438,9 @@ def _messages_from_rows(rows, target_name, contact_map=None, unique_partner='', 
         sender = _resolve_sender(
             row,
             partner_mode,
-            partner_name,
             target_name,
             contact_map,
-            unique_partner,
-            allow_target_fallback,
+            flag_only,
         )
         messages.append({
             'timestamp': _row_timestamp(row),
@@ -571,12 +534,7 @@ def parse_wechatmsg_csv(file_path: str, target_name: str) -> dict:
         if not raw:
             continue
         rows.append(_canonicalize_row(raw))
-    messages = _messages_from_rows(
-        rows,
-        target_name,
-        unique_partner=target_name,
-        allow_target_fallback=True,
-    )
+    messages = _messages_from_rows(rows, target_name)
     return analyze_messages(messages, target_name)
 
 
@@ -592,13 +550,11 @@ def _js_messages(content: str, target_name: str) -> list:
             continue
         sender = _human_name(_unescape_js(matched.group('name')))
         is_send = matched.group('is_send')
+        if _is_self(is_send) and (not sender or sender == target_name):
+            sender = '我'
         if not sender:
-            if _is_self(is_send):
-                sender = '我'
-            elif target_name:
-                sender = target_name
-            else:
-                continue
+            # 不能从 HTML 中缺失的发言人反推目标昵称，特别是群聊。
+            continue
         messages.append({
             'timestamp': normalize_timestamp(matched.group('timestamp')),
             'sender': sender,
@@ -633,13 +589,10 @@ def _message_from_json_obj(obj: dict, target_name: str):
         obj, 'displayname', 'display_name', 'sender', 'nickname', 'NickName', 'remark'
     ))
     is_send = _json_value(obj, 'is_send', 'is_sender', 'IsSender')
+    if _is_self(is_send) and (not sender or sender == target_name):
+        sender = '我'
     if not sender:
-        if is_send != '' and _is_self(is_send):
-            sender = '我'
-        elif is_send != '' and target_name:
-            sender = target_name
-        else:
-            return None
+        return None
     timestamp = _json_value(obj, 'str_time', 'StrTime', 'timestamp', 'create_time', 'CreateTime', 'time')
     return {
         'timestamp': normalize_timestamp(timestamp),
@@ -932,10 +885,12 @@ def parse_pywxdump(file_path: str, target_name: str) -> dict:
             order = f' ORDER BY {_quote_ident(col_map["createtime"])} ASC'
         elif 'strtime' in col_map:
             order = f' ORDER BY {_quote_ident(col_map["strtime"])} ASC'
+        # 不加载分析不需要的多媒体 BLOB。
+        selected = ', '.join(_quote_ident(c) for c in columns if c.lower() in _COLUMN_MAP)
         try:
             conn.row_factory = sqlite3.Row
             queried = conn.execute(
-                f'SELECT * FROM {_quote_ident(msg_table)}{order}'
+                f'SELECT {selected} FROM {_quote_ident(msg_table)}{order}'
             ).fetchall()
         except sqlite3.Error as exc:
             raise WeChatParseError(_DB_UNREADABLE) from exc
@@ -945,26 +900,7 @@ def parse_pywxdump(file_path: str, target_name: str) -> dict:
     finally:
         conn.close()
 
-    talkers = {_clean(row.get('talker')) for row in rows if _clean(row.get('talker'))}
-    unique_partner = ''
-    allow_target_fallback = False
-    if len(talkers) == 1:
-        only = next(iter(talkers))
-        unique_partner = contact_map.get(only, '')
-        if not unique_partner:
-            allow_target_fallback = True
-            unique_partner = target_name
-    elif len(talkers) == 0:
-        allow_target_fallback = True
-        unique_partner = target_name
-
-    messages = _messages_from_rows(
-        rows,
-        target_name,
-        contact_map=contact_map,
-        unique_partner=unique_partner,
-        allow_target_fallback=allow_target_fallback,
-    )
+    messages = _messages_from_rows(rows, target_name, contact_map=contact_map)
     return analyze_messages(messages, target_name)
 
 
@@ -1005,8 +941,9 @@ def parse_plaintext(file_path: str, target_name: str) -> dict:
 
 def analyze_messages(messages: list, target_name: str) -> dict:
     """分析消息列表，提取关键特征"""
-    target_msgs = [m for m in messages if target_name in m.get('sender', '')]
-    user_msgs = [m for m in messages if target_name not in m.get('sender', '')]
+    # 一个数据库可含多个联系人，昵称子串不能用于匹配。
+    target_name = target_name.strip()
+    target_msgs = [m for m in messages if target_name and _clean(m.get('sender')) == target_name]
 
     # 提取口头禅（高频词分析）
     all_target_text = ' '.join([m['content'] for m in target_msgs if m.get('content')])
@@ -1048,7 +985,7 @@ def analyze_messages(messages: list, target_name: str) -> dict:
         'target_name': target_name,
         'total_messages': len(messages),
         'target_messages': len(target_msgs),
-        'user_messages': len(user_msgs),
+        'user_messages': len(messages) - len(target_msgs),
         'analysis': {
             'top_particles': top_particles,
             'top_emojis': top_emojis,
@@ -1074,7 +1011,7 @@ PARSERS = {
 def main():
     parser = argparse.ArgumentParser(description='微信聊天记录解析器')
     parser.add_argument('--file', required=True, help='输入文件路径')
-    parser.add_argument('--target', required=True, help='前任的名字/昵称')
+    parser.add_argument('--target', required=True, help='完整名字或昵称（精确匹配）')
     parser.add_argument('--output', required=True, help='输出文件路径')
     parser.add_argument(
         '--format',
@@ -1083,10 +1020,16 @@ def main():
     )
 
     args = parser.parse_args()
+    args.target = args.target.strip()
+    if not args.target:
+        parser.error('请指定非空的完整昵称。')
 
     if not os.path.exists(args.file):
         print(f"错误：文件不存在 {args.file}", file=sys.stderr)
         sys.exit(1)
+
+    if os.path.exists(args.output) and os.path.samefile(args.file, args.output):
+        parser.error('输出文件不能与聊天记录源文件相同。')
 
     fmt = args.format
     if fmt == 'auto':
@@ -1130,9 +1073,13 @@ def main():
                 f.write(f"- {punct}: {count}次\n")
             f.write("\n")
 
-        f.write(f"## 消息风格\n")
-        f.write(f"- 平均消息长度：{analysis.get('avg_message_length', 'N/A')} 字\n")
-        f.write(f"- 风格：{'短句连发型' if analysis.get('message_style') == 'short_burst' else '长段落型'}\n\n")
+        if result.get('target_messages'):
+            f.write(f"## 消息风格\n")
+            f.write(f"- 平均消息长度：{analysis.get('avg_message_length', 'N/A')} 字\n")
+            f.write(f"- 风格：{'短句连发型' if analysis.get('message_style') == 'short_burst' else '长段落型'}\n\n")
+
+        else:
+            f.write("无可归属的目标消息。请核对完整昵称、会话范围与导出格式。\n")
 
         if result.get('sample_messages'):
             f.write("## 消息样本（前50条）\n")

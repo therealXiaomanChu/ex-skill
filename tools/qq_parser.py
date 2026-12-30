@@ -214,7 +214,9 @@ def _parse_messages(text: str, sender_first: bool = False) -> list:
 
 
 def _summarize(messages: list, target_name: str) -> dict:
-    target_msgs = [m for m in messages if target_name in m.get('sender', '')]
+    # 避免把“张三丰”的消息计入“张三”。
+    target_name = target_name.strip()
+    target_msgs = [m for m in messages if target_name and m['sender'] == target_name]
     all_target_text = ' '.join(
         m['content'] for m in target_msgs if m.get('content')
     )
@@ -299,43 +301,22 @@ def _decode_part(part) -> str:
     return decode_text_bytes(bytes(payload), charset)
 
 
-def _markup_from_mime(raw: bytes) -> str:
-    """Collect text/html parts (or text/plain if there is no HTML part)."""
-    message = email.message_from_bytes(raw, policy=policy.default)
-    html_parts = []
-    plain_parts = []
-    parts = list(message.walk()) if message.is_multipart() else [message]
-    for part in parts:
-        if part.is_multipart():
-            continue
-        ctype = (part.get_content_type() or '').lower()
-        if ctype not in ('text/html', 'text/plain'):
-            continue
-        text = _decode_part(part)
-        if not text.strip():
-            continue
-        if ctype == 'text/html':
-            html_parts.append(text)
-        else:
-            plain_parts.append(text)
-    chunks = html_parts or plain_parts
-    return '\n'.join(chunks)
-
-
 def parse_qq_mht(file_path: str, target_name: str) -> dict:
-    """解析 QQ 导出的 mht（MIME + HTML），也接受没有 MIME 头的纯 HTML。"""
+    """解析 QQ 导出的 MHT。raw_text 是完整正文片段，仅供本地诊断。"""
     raw = Path(file_path).read_bytes()
-    markup = ''
     if _is_mime_message(raw):
+        # 只解析正文。即使没有正文，也不能把整份 MIME（含附件）当聊天内容。
+        clean = ''
         try:
-            markup = _markup_from_mime(raw)
+            message = email.message_from_bytes(raw, policy=policy.default)
+            body = message.get_body(preferencelist=('html', 'plain'))
+            if body is not None:
+                decoded = _decode_part(body)
+                clean = _html_to_text(decoded) if body.get_content_type() == 'text/html' else decoded
         except MessageError:
-            markup = ''
-    # 纯 HTML 被存成 .mht，或 MIME 里没有可用的文本 part：按字节自动探测编码。
-    if not markup.strip():
-        markup = read_text_auto(file_path)
-
-    clean = _html_to_text(markup)
+            pass
+    else:
+        clean = _html_to_text(decode_bytes_auto(raw))
     messages = _parse_messages(clean, sender_first=True)
     result = _summarize(messages, target_name)
     result['format'] = 'mht'
@@ -347,14 +328,20 @@ def parse_qq_mht(file_path: str, target_name: str) -> dict:
 def main():
     parser = argparse.ArgumentParser(description='QQ 聊天记录解析器')
     parser.add_argument('--file', required=True, help='输入文件路径')
-    parser.add_argument('--target', required=True, help='前任的名字/昵称')
+    parser.add_argument('--target', required=True, help='完整名字或昵称（精确匹配）')
     parser.add_argument('--output', required=True, help='输出文件路径')
 
     args = parser.parse_args()
+    args.target = args.target.strip()
+    if not args.target:
+        parser.error('请指定非空的完整昵称。')
 
     if not os.path.exists(args.file):
         print(f"错误：文件不存在 {args.file}", file=sys.stderr)
         sys.exit(1)
+
+    if os.path.exists(args.output) and os.path.samefile(args.file, args.output):
+        parser.error('输出文件不能与聊天记录源文件相同。')
 
     ext = Path(args.file).suffix.lower()
     if ext == '.mht' or ext == '.mhtml':
@@ -372,9 +359,8 @@ def main():
             f.write("## 消息样本\n")
             for i, msg in enumerate(result['sample_messages'], 1):
                 f.write(f"{i}. {msg}\n")
-        elif result.get('raw_text'):
-            f.write("## 原始文本（截取）\n\n")
-            f.write(result['raw_text'][:10000])
+        else:
+            f.write("未找到匹配昵称的文本消息，请核对完整昵称及文件格式。\n")
 
     print(f"分析完成，结果已写入 {args.output}")
 
