@@ -9,6 +9,10 @@
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-Skill-blueviolet)](https://claude.ai/code)
 [![AgentSkills](https://img.shields.io/badge/AgentSkills-Standard-green)](https://agentskills.io)
 
+<https://github.com/therealXiaomanChu/ex-skill/tree/v2.0><br>
+**前任.skill v2.0 公测**<br>
+无需 Claude Code，在浏览器里和 ta 聊天
+
 &nbsp;
 
 提供前任的原材料（微信聊天记录、QQ消息、朋友圈截图、照片）加上你的主观描述  
