@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="ex-token" content="__EX_SKILL_TOKEN__">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <title>ex-skill · 对话</title>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M14 4v16M7 9h3M7 13h2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><g stroke="none" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0m-7 7v4m-4 0h8"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M8.5 14.2q3.5 4.3 7 0M9 9h.1m5.8 0h.1"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m3.3 10.4 16.4-7q1.2-.5.9.9l-4.9 16.1q-.4 1.2-1.2.2l-4.1-6.2-7-2.8q-1.3-.5-.1-1.2ZM10.4 14.4l5.2-5.6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8m4 0h4M4 17h4m4 0h8"/><circle cx="14" cy="7" r="2.6"/><circle cx="10" cy="17" r="2.6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V6a4 4 0 1 1 8 0v4m-4 4v3"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-feather" viewBox="0 0 24 24"><path d="M5 17C3 5 17 6 21 3c0 13-6 16-16 14Zm-2 4 12-11m-7 6 5-1"/></symbol>
+  <symbol id="i-bubble" viewBox="0 0 24 24"><path d="M5 4h14c2 0 3 1 3 3v8c0 2-1 3-3 3h-8l-6 4v-4q-3 0-3-3V7q0-3 3-3Z"/></symbol>
+</svg>
+<div id="app">
+  <aside id="sidebar">
+    <header class="brand">
+      <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+        <path fill="#086d64" d="M20 2C9 2 2 9.3 2 19.1c0 5.3 2.3 10.1 7 13.3l-1 5.4c4.5-.4 8.3-2.1 10.5-3 11 .9 19.5-6.1 19.5-16C38 9.9 30.9 2 20 2Z"/>
+        <path fill="#fff" d="M20 28.1C18.4 26.9 10 21.6 10 15.9a5.45 5.45 0 0 1 10-3 5.45 5.45 0 0 1 10 3c0 5.7-8.4 11-10 12.2Z"/>
+      </svg>
+      <h1>ex-skill</h1>
+      <button id="new" class="icon new" aria-label="添加联系人" title="添加联系人"><svg><use href="#i-plus"/></svg></button>
+    </header>
+    <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="搜索联系人" aria-label="搜索联系人"></label>
+    <div class="side-label">会话<span id="count"></span></div>
+    <nav id="contacts" aria-label="角色列表"></nav>
+    <button id="settings"><svg><use href="#i-settings"/></svg><span>模型设置</span><small id="status">未配置</small></button>
+  </aside>
+  <main id="room">
+    <div id="wallpaper" class="wallpaper" aria-hidden="true" hidden></div>
+    <header id="head" hidden>
+      <button id="back" class="icon" aria-label="返回会话列表"><svg><use href="#i-back"/></svg></button>
+      <button id="portrait" class="edit-avatar" aria-label="更换当前联系人头像" title="更换头像"></button>
+      <div class="identity"><strong id="name"></strong><small>AI 模拟</small></div>
+      <button id="mode"><span>完整角色</span><svg><use href="#i-down"/></svg></button>
+      <button id="details" class="icon" title="查看人物档案" aria-label="查看人物档案"><svg><use href="#i-list"/></svg></button>
+      <button id="more" class="icon" aria-label="更多选项" title="更多选项"><svg><use href="#i-more"/></svg></button>
+      <div id="menu" class="popover" hidden>
+        <button id="setup-role" hidden>填写资料</button>
+        <button id="change-remark">设置备注</button>
+        <button id="change-avatar">更换头像</button>
+        <button id="change-background">聊天背景</button>
+        <button id="room-settings">模型设置</button>
+        <button id="reset">清空当前模式记录</button>
+        <button id="hide-chat">不显示该聊天</button>
+        <button id="delete-chat" class="danger">删除对话</button>
+      </div>
+    </header>
+    <section id="welcome" hidden>
+      <svg aria-hidden="true"><use href="#i-bubble"/></svg>
+      <h2>添加第一位联系人</h2>
+      <p>点会话列表右上角的「＋」，输入一个代号。</p>
+      <p>接着可以填写资料，或导入聊天片段。</p>
+      <button id="welcome-settings" class="secondary">先配置聊天模型</button>
+      <small id="welcome-note">手动创建角色无需 API Key</small>
+    </section>
+    <section id="idle" hidden>
+      <svg aria-hidden="true"><use href="#i-bubble"/></svg>
+      <p>选择联系人开始聊天</p>
+      <small>搜索原名或备注可找回隐藏的联系人</small>
+    </section>
+    <section id="messages" aria-label="会话内容" aria-live="polite" hidden></section>
+    <footer id="composer" hidden>
+      <div id="emojis" class="popover" hidden></div>
+      <form id="compose">
+        <span class="voice-wrap" title="语音消息暂未开放"><button type="button" class="icon" id="voice" disabled aria-label="语音消息暂未开放"><svg><use href="#i-mic"/></svg></button></span>
+        <textarea id="message" rows="1" maxlength="4000" placeholder="写条消息…" aria-label="消息"></textarea>
+        <button type="button" id="smile" class="icon" aria-label="插入表情"><svg><use href="#i-smile"/></svg></button>
+        <button id="send" type="submit" aria-label="发送" disabled><svg><use href="#i-send"/></svg></button>
+      </form>
+    </footer>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <header><h2 id="dialog-title"></h2><button class="icon" id="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
+  <section id="body"></section>
+  <p id="dialog-error" role="alert" hidden></p>
+  <footer id="actions"></footer>
+</dialog>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>

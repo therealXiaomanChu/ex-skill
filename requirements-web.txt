@@ -1,0 +1,5 @@
+# Only for the local web UI. launch_web.py also tries optional keyring.
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+Pillow>=11,<14
+pypdf>=6,<8
