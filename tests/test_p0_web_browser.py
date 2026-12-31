@@ -102,9 +102,9 @@ class LocalBrowserTests(unittest.TestCase):
                 raise RuntimeError("Local test service did not start")
             time.sleep(0.01)
 
-    def open_page(self, width, height, *, empty=False):
+    def open_page(self, width, height, *, empty=False, locale="zh-CN"):
         context = self.browser.new_context(
-            viewport={"width": width, "height": height}, service_workers="block",
+            viewport={"width": width, "height": height}, service_workers="block", locale=locale,
         )
         self.addCleanup(context.close)
 
@@ -134,6 +134,7 @@ class LocalBrowserTests(unittest.TestCase):
     @staticmethod
     def configure(page):
         page.locator("#settings").click()
+        page.locator("#model-settings").click()
         page.locator("#provider").select_option("ollama")
         page.locator("#save-settings").click()
         page.locator("#dialog").wait_for(state="hidden")
@@ -143,6 +144,7 @@ class LocalBrowserTests(unittest.TestCase):
 
         page = self.open_page(1100, 800)
         page.locator("#settings").click()
+        page.locator("#model-settings").click()
         provider = page.locator("#provider")
         address = page.locator("#url")
         key = page.locator("#key")
@@ -208,6 +210,7 @@ class LocalBrowserTests(unittest.TestCase):
 
         page = self.open_page(1100, 800)
         page.locator("#settings").click()
+        page.locator("#model-settings").click()
         page.locator("#provider").select_option("ollama")
         page.locator("#test-connection").click()
         expect(page.locator(".connection-status")).to_have_text("连接成功")
@@ -216,6 +219,12 @@ class LocalBrowserTests(unittest.TestCase):
         page.locator("#new").click()
         page.locator("#handle").fill("123456")
         page.locator("#add-contact").click()
+        expect(page.locator("#fill-profile")).to_be_visible()
+        page.locator("#message").fill("还没建档的草稿")
+        page.locator("#send").click()
+        expect(page.locator("#approve-send")).to_be_visible()
+        expect(page.locator("#edit-profile")).to_have_count(0)
+        page.locator("#close").click()
         page.locator("#fill-profile").click()
         page.locator("#title").fill("云朵")
         page.locator("#impression").fill("爱用短句")
@@ -288,6 +297,153 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertEqual(self.complete.call_count, calls + 1)
         self.assertEqual(len(self.chat_requests), calls + 1)
         return self.complete.call_args.args[0]
+
+    def test_switch_language_keeps_drafts_content_and_model_context(self):
+        from playwright.sync_api import expect
+
+        page = self.open_page(1100, 800, locale="zh-HK")
+        html = page.locator("html")
+        expect(html).to_have_attribute("lang", "zh-TW")
+        expect(page.locator("#search")).to_have_attribute("placeholder", "搜尋聯絡人")
+        self.configure(page)
+        page.locator(DEMO).click()
+        # These match actual UI keys. They must never be translated as labels.
+        previous, draft = "修改资料", "保存"
+        self.send_turn(page, previous)
+        page.locator("#message").fill(draft)
+        page.locator("#settings").click()
+        page.locator("#language-settings").click()
+        expect(page.locator("#lang-auto")).to_be_checked()
+        expect(page.locator("input[name=language]")).to_have_count(5)
+        page.locator("#lang-ja").check()
+        page.locator("#actions .plain").click()
+        expect(html).to_have_attribute("lang", "zh-TW")
+        for code, label, hint in [("en", "Model settings", "Message…"),
+                                  ("zh-CN", "模型设置", "写条消息…"),
+                                  ("ja", "モデル設定", "メッセージを入力…")]:
+            with self.subTest(code=code):
+                page.locator("#language-settings").click()
+                page.locator("#lang-" + code).check()
+                page.locator("#save-language").click()
+                expect(html).to_have_attribute("lang", code)
+                expect(page.locator("#model-settings")).to_contain_text(label)
+                expect(page.locator("#message")).to_have_attribute("placeholder", hint)
+                expect(page.locator("#message")).to_have_value(draft)
+                expect(page.locator("#messages")).to_contain_text(previous)
+                expect(page.locator("#messages")).to_contain_text(REPLY)
+                expect(page.locator("#name")).to_have_text("小蓝")
+                self.assertEqual(self.complete.call_count, 1)
+        page.locator("#close").click()
+        page.locator("#send").click()
+        expect(page.locator("#messages").get_by_text(REPLY, exact=True)).to_have_count(2)
+        self.assertEqual([m["content"] for m in self.complete.call_args.args[0][1:]],
+                         [previous, REPLY, draft])
+        self.assertEqual(self.complete.call_count, 2)
+        page.reload()
+        expect(html).to_have_attribute("lang", "ja")
+        expect(page.locator("#status")).to_have_text("Ollama（ローカル）")
+        page.locator(DEMO).click()
+        expect(page.locator("#messages")).to_contain_text(previous)
+        expect(page.locator("#messages")).to_contain_text(draft)
+        page.locator("#settings").click()
+        page.locator("#language-settings").click()
+        expect(page.locator("#lang-ja")).to_be_checked()
+        page.locator("#lang-auto").check()
+        page.locator("#save-language").click()
+        expect(html).to_have_attribute("lang", "zh-TW")
+        self.assertEqual(self.complete.call_count, 2)
+
+    def test_mobile_edit_from_japanese_send_review_requires_separate_approval(self):
+        from playwright.sync_api import expect
+
+        page = self.open_page(375, 740)
+        self.configure(page)
+        page.locator(DEMO).click()
+        draft = "下次去哪里？"
+        page.locator("#message").fill(draft)
+        page.locator("#more").click()
+        page.locator("#room-settings").click()
+        page.locator("#language-settings").click()
+        page.locator("#lang-ja").check()
+        page.locator("#save-language").click()
+        expect(page.locator("#dialog-title")).to_have_text("設定")
+        expect(page.locator("#language-settings")).to_contain_text("日本語")
+        page.locator("#close").click()
+        expect(page.locator("#message")).to_have_value(draft)
+        page.locator("#send").click()
+        title, body = page.locator("#dialog-title"), page.locator("#body")
+        edit = page.locator("#edit-profile")
+        expect(title).to_have_text("送信内容の確認")
+        expect(edit).to_have_text("プロフィールを編集")
+        edit.click()
+        expect(title).to_have_text("プロフィールを編集")
+        expect(page.locator("#memory")).to_have_value("五月游湖")
+        expect(page.locator("#persona")).to_have_value("喜欢用短句")
+        page.locator("#memory").fill("未保存的修改")
+        page.locator("#actions").get_by_role("button", name="キャンセル", exact=True).click()
+        expect(title).to_have_text("送信内容の確認")
+        expect(body).to_contain_text("五月游湖")
+        edit.click()
+        expect(page.locator("#memory")).to_have_value("五月游湖")
+        page.locator("#memory").fill("七月看海")
+        page.locator("#persona").fill("说话简洁，喜欢反问")
+        page.locator("#save-profile").click()
+        expect(title).to_have_text("送信内容の確認")
+        for text in ("七月看海", "说话简洁，喜欢反问", draft):
+            expect(body).to_contain_text(text)
+        expect(page.locator("#message")).to_have_value(draft)
+        expect(page.locator("#approve-send")).to_have_text("確認して送信")
+        self.assertTrue(page.locator("#actions").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        self.assertEqual(self.sent, [])
+        self.complete.assert_not_called()
+        page.locator("#approve-send").click()
+        expect(page.locator("#messages")).to_contain_text(REPLY)
+        self.complete.assert_called_once()
+        system, user = self.complete.call_args.args[0]
+        self.assertIn("七月看海", system["content"])
+        self.assertIn("说话简洁，喜欢反问", system["content"])
+        self.assertNotIn("五月游湖", system["content"])
+        self.assertEqual(user["content"], draft)
+
+    def test_edit_in_one_mode_keeps_transcripts_and_resets_all_approvals(self):
+        from playwright.sync_api import expect
+
+        page = self.open_page(1200, 820)
+        self.configure(page)
+        page.locator(DEMO).click()
+        self.send_turn(page, "完整模式旧消息")
+        self.mode(page, "仅记忆")
+        self.send_turn(page, "记忆模式旧消息")
+        page.locator("#message").fill("留在输入框里的草稿")
+        page.locator("#details").click()
+        expect(page.locator("#dialog-title")).to_have_text("人物档案")
+        page.locator("#edit-profile").click()
+        # Editing reads both originals, even though the preview excludes personality.
+        expect(page.locator("#memory")).to_have_value("五月游湖")
+        expect(page.locator("#persona")).to_have_value("喜欢用短句")
+        page.locator("#persona").fill("修改后的说话风格")
+        page.locator("#save-profile").click()
+        expect(page.locator("#dialog-title")).to_have_text("人物档案")
+        expect(page.locator("#body")).not_to_contain_text("修改后的说话风格")
+        page.locator("#close").click()
+        expect(page.locator("#message")).to_have_value("留在输入框里的草稿")
+        expect(page.locator("#messages")).to_contain_text("记忆模式旧消息")
+        self.assertEqual(self.complete.call_count, 2)
+        call = self.send_turn(page, "留在输入框里的草稿")
+        self.assertEqual(self.chat_requests[-1]["history"], [])
+        self.assertNotIn("修改后的说话风格", call[0]["content"])
+        self.mode(page, "完整角色")
+        expect(page.locator("#messages")).to_contain_text("完整模式旧消息")
+        call = self.send_turn(page, "完整模式新消息")
+        self.assertEqual(self.chat_requests[-1]["history"], [])
+        self.assertIn("修改后的说话风格", call[0]["content"])
+        page.reload()
+        page.locator(DEMO).click()
+        page.locator("#details").click()
+        page.locator("#edit-profile").click()
+        expect(page.locator("#persona")).to_have_value("修改后的说话风格")
+        expect(page.locator("#memory")).to_have_value("五月游湖")
+        self.assertEqual(self.complete.call_count, 4)
 
     def test_reload_and_restart_restore_display_but_not_model_context(self):
         from playwright.sync_api import expect
@@ -461,7 +617,7 @@ class LocalBrowserTests(unittest.TestCase):
         expect(page.locator("#contacts .address")).to_have_count(0)
         self.assertLess(page.locator("#sidebar").bounding_box()["width"], 90)
         expect(page.locator("#new")).to_be_visible()
-        expect(page.locator("#settings")).to_have_accessible_name("模型设置")
+        expect(page.locator("#settings")).to_have_accessible_name("设置")
         expect(page.locator(OTHER)).to_have_accessible_name("小绿")
         page.locator(OTHER + " .avatar").click()
         expect(page.locator("#name")).to_have_text("小绿")

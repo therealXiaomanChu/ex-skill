@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from .core import Conversation, Creation, HISTORY_PAIRS, MAX_MESSAGE, parse_draft
+from .core import Conversation, Creation, HISTORY_PAIRS, MAX_MESSAGE, MODES, parse_draft
 from .errors import ExSkillError
 from .intake import Intake
 from .provider import Provider
@@ -21,10 +21,12 @@ from .web_avatars import profiles_with_avatars, save_avatar
 from .web_backgrounds import get_background, save_background
 from .web_contacts import attach_remarks, attach_visibility, save_remark, save_visibility
 from .web_history import attach_recent, clear_history, history, reply_and_save
+from .web_i18n import localize_intake, translate
 from .web_materials import pdf_text, photo_time
 from .web_people import add_contact, chat_profile, pending_contact
-from .web_settings import (forget_settings, get_provider, get_settings, save_settings,
-                           save_sidebar, sidebar_collapsed)
+from .web_profiles import PROFILE_LOCK, read_profile, update_profile
+from .web_settings import (forget_settings, get_provider, get_settings, request_locale,
+                           save_language, save_settings, save_sidebar, sidebar_collapsed)
 
 
 def _field(data, key, *, optional=False):
@@ -92,6 +94,14 @@ def _history(items):
     return items
 
 
+def _preview(slug, mode, session):
+    # Authorize only the contents shown for this contact and mode. A full
+    # archive's edit revision is separate and can never authorize a message.
+    snapshot = json.dumps([slug, mode, session.preview], ensure_ascii=False)
+    revision = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+    return {"preview": session.preview, "revision": revision}
+
+
 class _WithHistory:
     """Only replay the bounded text history in the request, never the stored transcript."""
 
@@ -104,7 +114,7 @@ class _WithHistory:
         return self.provider.complete([system, *self.history, user])
 
 
-def _execute(store, action, data):
+def _execute(store, action, data, locale="zh-CN"):
     if not isinstance(data, dict):
         raise ExSkillError("请检查输入格式。")
     if action == "list":
@@ -113,11 +123,16 @@ def _execute(store, action, data):
         attach_remarks(store, profiles)
         attach_visibility(store, profiles)
         attach_recent(store, profiles)
+        for profile in profiles:
+            profile["issues"] = [translate(issue, locale) for issue in profile["issues"]]
         result = {"profiles": profiles, "base_dir": str(store.base_dir),
                   "sidebar_collapsed": sidebar_collapsed(store)}
         if warnings:
-            result["warning"] = warnings[0]
+            result["warning"] = translate(warnings[0], locale)
         return result
+    if action == "language":
+        _approve(data)
+        return {"language": save_language(store, data.get("language"))}
     if action == "sidebar":
         _approve(data)
         return {"collapsed": save_sidebar(store, data.get("collapsed"))}
@@ -127,7 +142,8 @@ def _execute(store, action, data):
         _approve(data)
         return add_contact(store, _field(data, "handle"))
     if action == "intake":
-        return Intake.from_data(data).preview(store)
+        result = Intake.from_data(data).preview(store)
+        return localize_intake(result, locale, data)
     if action == "settings":
         return get_settings(store)
     if action in ("test-connection", "save-settings", "forget-settings"):
@@ -178,20 +194,35 @@ def _execute(store, action, data):
         Intake.from_data(data).save(store, draft, confirmed=True,
                                     created_at=pending["created_at"] if pending else None)
         return {"slug": slug}
+    if action == "get-profile":
+        return read_profile(store, slug)
+    if action == "update-profile":
+        _approve(data)
+        mode = _field(data, "mode")
+        if mode not in MODES:
+            raise ExSkillError("未知聊天模式。")
+        record = update_profile(store, slug, _field(data, "revision"),
+                                _field(data, "memory"), _field(data, "persona"))
+        # Render the reviewed result even when the user edited both fields in
+        # a single-field mode. Never return the other field in a send preview.
+        return _preview(slug, mode, Conversation(record, mode))
     if action in ("preview", "chat"):
         mode = _field(data, "mode")
-        session = Conversation(chat_profile(store, slug), mode)
-        # Identical names and contents can belong to two different local folders.
-        snapshot = json.dumps([slug, mode, session.preview], ensure_ascii=False)
-        revision = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+        with PROFILE_LOCK:
+            profile = chat_profile(store, slug, locale)
+        session = Conversation(profile, mode)
+        preview = _preview(slug, mode, session)
         if action == "preview":
-            return {"preview": session.preview, "revision": revision}
+            return preview
         _approve(data)
-        if revision != _field(data, "revision"):
+        if preview["revision"] != _field(data, "revision"):
             raise ExSkillError("角色档案已更改，请重新预览并确认。")
         provider = _WithHistory(_provider(store, data), _history(data.get("history", [])))
         expected = _field(data, "epoch") if "epoch" in data else None
-        return reply_and_save(store, slug, mode, expected, session, provider, _field(data, "message"))
+        response = reply_and_save(store, slug, mode, expected, session, provider, _field(data, "message"))
+        if "warning" in response:
+            response["warning"] = translate(response["warning"], locale)
+        return response
     raise ExSkillError("未识别的操作。")
 
 
@@ -201,13 +232,14 @@ def router_for(base_dir):
 
     @router.post("/api/{action}")
     async def handle(action: str, request: Request):
+        locale = request_locale(request)
         try:
             data = await request.json()
-            result = await run_in_threadpool(_execute, store, action, data)
+            result = await run_in_threadpool(_execute, store, action, data, locale)
             return JSONResponse(result)
         except ExSkillError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return JSONResponse({"error": translate(str(exc), locale)}, status_code=400)
         except (ValueError, TypeError, RecursionError, OSError, OverflowError):
-            return JSONResponse({"error": "请求未完成，请检查输入和本地档案。"}, status_code=400)
+            return JSONResponse({"error": translate("请求未完成，请检查输入和本地档案。", locale)}, status_code=400)
 
     return router

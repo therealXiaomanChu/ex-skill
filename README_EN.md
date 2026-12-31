@@ -24,11 +24,11 @@ Chat with them in your browser. No Claude Code required.<br>
 
 ### Send your first message
 
-The interface is in Chinese. Look for these labels as you go.
+The interface follows your browser language on first launch. Go to **Settings → Language** to choose 简体中文, 繁體中文, English or 日本語. Your choice is saved locally. Existing profiles and messages keep their original text.
 
-1. **Connect a model.** Click **先配置聊天模型** on the welcome screen or **模型设置** at the bottom of the sidebar. Choose a provider, keep the suggested model and address, and paste that provider's API key. Click **测试连接** to test, then **保存** to save. For a local model, start Ollama, choose **Ollama 本机** and enter the name of a model you've installed. No key is required for Ollama.
-2. **Add a contact.** Click **＋** above the conversation list, type any alias such as `rain_42` in **账号**, then click **添加**. This creates a local AI contact. It never messages a real person. Start chatting right away or choose **填写资料** to add a nickname, shared memories or chat excerpts.
-3. **Say hello.** Send a short message. When **确认本次对话** appears, review what the model will receive and click **确认并发送** to send it.
+1. **Connect a model.** Click **Set up a chat model** on the welcome screen or **Settings → Model settings** at the bottom of the sidebar. Choose a provider, keep the suggested model and address, and paste that provider's API key. Click **Test connection** to test, then **Save** to save. For a local model, start Ollama, choose **Ollama (local)** and enter the name of a model you've installed. No key is required for Ollama.
+2. **Add a contact.** Click **＋** above the conversation list, type any alias such as `rain_42` in **Account ID**, then click **Add**. This creates a local AI contact. It never messages a real person. Start chatting right away or choose **Fill in profile** to add a nickname, shared memories or chat excerpts.
+3. **Say hello.** Send a short message. When **Review before sending** appears, review what the model will receive and click **Confirm and send** to send it. Once you have a profile, you can use **Edit profile** here or in the chat header’s **Profile** dialog to revise memories and personality.
 
 > **Privacy and costs**<br>
 > Profiles and chat history are stored locally without encryption. A cloud provider receives the material you approve, new messages and up to six recent exchanges from the current session. Reopening the page displays saved messages without automatically sending them to the model. Connection tests and model requests may incur charges. Only share material you have permission to use.

@@ -10,6 +10,7 @@ import unicodedata
 
 from .errors import ExSkillError
 from .storage import _directory, _read_text, _validate_slug
+from .web_i18n import translate
 
 _ID = re.compile(r"contact_[0-9a-f]{24}")
 
@@ -109,8 +110,9 @@ def attach_people(store, profiles, warnings):
                              "added": record["created_at"], "pending": True, "version": "", "issues": []})
 
 
-def chat_profile(store, slug):
+def chat_profile(store, slug, locale="zh-CN"):
     if pending_contact(store, slug):
-        return {"slug": slug, "name": "新联系人", "memory": "尚未填写共同经历。",
-                "persona": "尚未填写人物性格。请自然交流，不推测对方的身份或经历。"}
+        return {"slug": slug, "name": translate("新联系人", locale),
+                "memory": translate("尚未填写共同经历。", locale),
+                "persona": translate("尚未填写人物性格。请自然交流，不推测对方的身份或经历。", locale)}
     return store.read(slug)

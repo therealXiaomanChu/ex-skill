@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-language="__EX_UI_LANGUAGE__">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,12 +7,14 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <title>ex-skill · 对话</title>
+  <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M14 4v16M7 9h3M7 13h2"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
   <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3.5"/><path d="M9 4v16"/></symbol>
@@ -42,7 +44,7 @@
     <button id="rail-search" class="icon" title="搜索联系人" aria-label="搜索联系人"><svg aria-hidden="true"><use href="#i-search"/></svg></button>
     <div class="side-label">会话<span id="count"></span></div>
     <nav id="contacts" aria-label="角色列表"></nav>
-    <button id="settings" title="模型设置"><svg><use href="#i-settings"/></svg><span>模型设置</span><small id="status">未配置</small></button>
+    <button id="settings" title="设置"><svg><use href="#i-settings"/></svg><span>设置</span><small id="status">未配置</small></button>
   </aside>
   <main id="room">
     <div id="wallpaper" class="wallpaper" aria-hidden="true" hidden></div>
@@ -61,7 +63,7 @@
         <button id="change-remark">设置备注</button>
         <button id="change-avatar">更换头像</button>
         <button id="change-background">聊天背景</button>
-        <button id="room-settings">模型设置</button>
+        <button id="room-settings">设置</button>
         <button id="reset">清空当前模式记录</button>
         <button id="hide-chat">不显示该聊天</button>
         <button id="delete-chat" class="danger">删除对话</button>

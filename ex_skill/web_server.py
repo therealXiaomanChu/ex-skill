@@ -14,6 +14,9 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
 from .errors import ExSkillError
+from .storage import Store
+from .web_i18n import translate
+from .web_settings import request_locale, ui_language
 
 
 _HOST = "127.0.0.1"
@@ -38,8 +41,8 @@ def router_for(base_dir):
     return factory(base_dir)
 
 
-def _error(status, text):
-    return JSONResponse({"error": text}, status_code=status)
+def _error(request, status, text):
+    return JSONResponse({"error": translate(text, request_locale(request))}, status_code=status)
 
 
 class _LocalOnly:
@@ -53,23 +56,23 @@ class _LocalOnly:
     def _check(self, request):
         headers = request.headers
         if headers.getlist("host") != [self.host]:
-            return _error(403, "仅允许通过本机启动地址访问。")
+            return _error(request, 403, "仅允许通过本机启动地址访问。")
         path = request.scope["path"]
         if not (path == "/api" or path.startswith("/api/")):
-            if path not in ("/", "/index.html", "/app.js", "/style.css"):
-                return _error(404, "找不到该资源。")
+            if path not in ("/", "/index.html", "/app.js", "/i18n.js", "/style.css"):
+                return _error(request, 404, "找不到该资源。")
             if request.method != "GET":
-                return _error(405, "仅支持 GET。")
+                return _error(request, 405, "仅支持 GET。")
             return None
         if request.method != "POST":
-            return _error(405, "仅支持 POST。")
+            return _error(request, 405, "仅支持 POST。")
         keys = headers.getlist("x-ex-skill")
         if (headers.getlist("origin") != ["http://" + self.host] or len(keys) != 1
                 or not secrets.compare_digest(keys[0].encode("latin-1"), self.token)):
-            return _error(403, "页面授权已失效，请在本机刷新页面。")
+            return _error(request, 403, "页面授权已失效，请在本机刷新页面。")
         types = headers.getlist("content-type")
         if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
-            return _error(415, "请使用 JSON 请求。")
+            return _error(request, 415, "请使用 JSON 请求。")
         return None
 
     async def __call__(self, scope, receive, send):
@@ -95,13 +98,13 @@ class _LocalOnly:
             # bound while reading and before invoking any business logic.
             lengths = request.headers.getlist("content-length")
             if lengths and (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit()):
-                return await _error(400, "请求长度无效。")(scope, receive, protected_send)
+                return await _error(request, 400, "请求长度无效。")(scope, receive, protected_send)
             if lengths and (len(lengths[0]) > 10 or int(lengths[0]) > _LIMIT):
-                return await _error(413, "请求超过 12 MiB。")(scope, receive, protected_send)
+                return await _error(request, 413, "请求超过 12 MiB。")(scope, receive, protected_send)
             body = bytearray()
             async for chunk in request.stream():
                 if len(body) + len(chunk) > _LIMIT:
-                    return await _error(413, "请求超过 12 MiB。")(scope, receive, protected_send)
+                    return await _error(request, 413, "请求超过 12 MiB。")(scope, receive, protected_send)
                 body.extend(chunk)
 
             async def replay():
@@ -115,7 +118,7 @@ class _LocalOnly:
         except Exception:
             # Do not expose a request body, key, path or stack trace in responses or logs.
             if not started:
-                await _error(500, "本地服务处理失败。")(scope, receive, protected_send)
+                await _error(request, 500, "本地服务处理失败。")(scope, receive, protected_send)
 
 
 def create_server(base_dir, token, port) -> FastAPI:
@@ -126,25 +129,30 @@ def create_server(base_dir, token, port) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
-        return _error(422, "请求格式错误，请核对输入。")
+        return _error(request, 422, "请求格式错误，请核对输入。")
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
-        return _error(exc.status_code, "本地请求无效。")
+        return _error(request, exc.status_code, "本地请求无效。")
 
     @app.exception_handler(ExSkillError)
     async def known_error(request, exc):
-        return _error(400, str(exc))
+        return _error(request, 400, str(exc))
 
     @app.get("/")
     @app.get("/index.html")
     def index():
         page = (_STATIC / "index.html").read_text(encoding="utf-8")
+        page = page.replace("__EX_UI_LANGUAGE__", ui_language(Store(base_dir)))
         return Response(page.replace("__EX_SKILL_TOKEN__", html.escape(token)), media_type="text/html")
 
     @app.get("/style.css")
     def css():
         return Response((_STATIC / "style.css").read_bytes(), media_type="text/css")
+
+    @app.get("/i18n.js")
+    def translations():
+        return Response((_STATIC / "i18n.js").read_bytes(), media_type="text/javascript")
 
     @app.get("/app.js")
     def javascript():

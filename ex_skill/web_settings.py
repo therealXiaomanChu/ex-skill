@@ -21,6 +21,7 @@ _INVALID = "本地模型设置不可用，请检查文件格式及访问权限�
 _MISMATCH = "密钥与当前配置不匹配，请重新输入 API Key。"
 _PUBLIC_FIELDS = {"provider", "model", "base_url", "remembered"}
 _ACCOUNT = "model-api-key"
+UI_LANGUAGES = ("zh-CN", "zh-TW", "en", "ja")
 
 
 def _vault():
@@ -208,6 +209,37 @@ def _publish(path, public):
     finally:
         if temporary:
             os.unlink(temporary)
+
+
+def request_locale(request):
+    # Each tab uses its active interface language, including when set to automatic.
+    locale = request.headers.get("x-ex-language")
+    return locale if locale in UI_LANGUAGES else "zh-CN"
+
+
+def ui_language(store):
+    """The server port can change. Keep this preference with the local project."""
+    try:
+        folder = _settings_folder(store)
+        raw = _read_bytes(folder / "language.json") if folder else None
+        choice = json.loads(raw) if raw else None
+        return choice if choice in UI_LANGUAGES else "auto"
+    except (OSError, ValueError, RecursionError, ExSkillError):
+        return "auto"
+
+
+def save_language(store, choice):
+    if choice not in ("auto", *UI_LANGUAGES):
+        raise ExSkillError("请选择支持的界面语言。")
+    try:
+        with _LOCK:
+            folder = _settings_folder(store, write=True)
+            if folder is None:
+                raise ExSkillError(_INVALID)
+            _publish(folder / "language.json", choice)
+    except (OSError, ExSkillError):
+        raise ExSkillError("无法保存界面语言，请检查本机设置目录的权限。") from None
+    return choice
 
 
 def sidebar_collapsed(store):
